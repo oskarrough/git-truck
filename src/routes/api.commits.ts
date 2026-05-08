@@ -4,10 +4,10 @@ import type { Route } from "./+types/api.commits"
 import { AnalysisManager } from "~/server/AnalysisManager"
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const { objectPath, path: repositoryPath, branch } = loadViewSearchParams(request)
+  const { objectHash, path: repositoryPath, branch } = loadViewSearchParams(request)
   invariant(repositoryPath, "path is required")
   invariant(branch, "branch is required")
-  invariant(objectPath, "objectPath is required")
+  invariant(objectHash, "objectHash is required")
 
   const rawCount = new URL(request.url).searchParams.get("count")
   const parsedCount = rawCount ? Number(rawCount) : Number.NaN
@@ -15,8 +15,13 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 
   const instance = await AnalysisManager.getInstance({ repositoryPath, branch: branch })
 
+  const obj = await instance.db.getObjectFromHash(objectHash)
+  invariant(obj, `Object ${objectHash} not found`)
+
+  const objectPath = obj?.path
+
   return {
-    objectPath,
+    objectHash: obj.hash,
     currentCommitCount: count,
     totalCommitCount: await instance.db.getCommitCountForPath(objectPath),
     commitsPromise: (async () => {

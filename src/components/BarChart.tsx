@@ -4,41 +4,44 @@ import { useData } from "~/contexts/DataContext"
 import { useComponentSize, useViewSubmit } from "~/hooks"
 import { treemapBlobBorderRadius, treemapPaddingInner } from "~/const"
 import { cn } from "~/styling"
-import { expandIntervalToRange } from "~/shared/util"
+import { dateFormatShort, expandIntervalToRange } from "~/shared/util"
+import { useSelectedCategories } from "~/state/stores/selection"
+import { useClickedObject } from "~/state/stores/clicked-object"
 
-const BarChart = () => {
+const BarChart = ({ scale }: { scale: "linear" | "log" }) => {
+  const selected = useSelectedCategories()
+  const clickedObject = useClickedObject()
   const svgRef = useRef<SVGSVGElement>(null)
-  const { databaseInfo } = useData()
+  const { repo, databaseInfo } = useData()
   const [ref, rawSize] = useComponentSize()
   const size = useDeferredValue(rawSize)
-  const data = databaseInfo.commitCountPerTimeInterval
+  const data = databaseInfo.commitCountPerTimeInterval.map((e) => ({
+    ...e,
+    countLogged: scale === "log" ? Math.log10(e.count + 1) : e.count
+  }))
   const [start, end] = databaseInfo.selectedRange
-  const height = 50
-  const selectedFileTimestamps = databaseInfo.selectedFileCommitTimestamps
-  const hasSelectedFile = selectedFileTimestamps.length > 0
-
   const width = size.width
+  const height = 70
+  const tickHeight = 10
+  const textHeight = 20
+  const textWidth = 40
+
+  const commitCountPerTimeIntervalForClickedObject = databaseInfo.commitCountPerTimeIntervalForClickedObject
+  const clickedObjectIsRepo = clickedObject.hash === repo.currentHead
+  const unit = databaseInfo.commitCountPerTimeIntervalUnit
 
   const xScale = d3
     .scaleBand()
-    .domain(data.map((d) => d.date.toString()))
+    .domain(data.map((d) => d.timestamp.toString()))
     .range([0, width])
 
   const yScale = d3
     .scaleLinear()
-    .domain([0, d3.max(data, (d) => d.count) || 0])
+    .domain([0, d3.max(data, (d) => d.countLogged) || 0])
     .range([height, 0])
 
-  // Create a time scale for the x-axis labels
-  // const timeScale = d3
-  //   .scaleTime()
-  //   .domain([new Date((data[0]?.timestamp || 0) * 1000), new Date((data[data.length - 1]?.timestamp || 0) * 1000)])
-  //   .range([0, width])
-  //   .nice()
-
-  // Generate nice tick values based on data range
-  // const ticks = timeScale.ticks(Math.min(8, Math.floor(width / 80)))
-
+  const barWidth = Math.max(1, xScale.bandwidth() - treemapPaddingInner * 2)
+  const textInterval = Math.max(1, Math.ceil(textWidth / xScale.step()))
   const submit = useViewSubmit()
 
   function updateTimeseries(e: readonly number[]) {
@@ -51,22 +54,43 @@ const BarChart = () => {
 
   return (
     <div ref={ref} className="flex flex-col justify-center">
-      <svg ref={svgRef} width="100%" height={height} className="fill-transparent">
+      <svg ref={svgRef} width="100%" height={height + tickHeight + textHeight} className="fill-transparent">
         {data.map((d, i) => {
-          const barX = (xScale(d.date) ?? 0) + treemapPaddingInner
-          const barWidth = Math.max(1, xScale.bandwidth() - treemapPaddingInner * 2)
-          const barHeight = height - yScale(d.count)
-          const barY = yScale(d.count)
-          const isInRange = d.timestamp >= start && d.timestamp < end
-          const [intervalStart, intervalEnd] = expandIntervalToRange(
-            d.timestamp,
-            databaseInfo.commitCountPerTimeIntervalUnit
-          )
-          const hasFileActivity =
-            hasSelectedFile && selectedFileTimestamps.some((t) => t >= intervalStart && t < intervalEnd)
+          const shouldDrawLabel = i % textInterval === 0
+          const barX = (xScale(d.timestamp.toString()) ?? 0) + treemapPaddingInner
+          const barHeight = height - yScale(d.countLogged)
+          const barY = yScale(d.countLogged)
+          const [intervalStart, intervalEnd] = expandIntervalToRange(d.timestamp, unit)
+          const isInRange = d.timestamp >= start && intervalEnd <= end
+
+          const clickedObjInterval = !clickedObjectIsRepo
+            ? commitCountPerTimeIntervalForClickedObject.find(
+                (t) => t.timestamp >= intervalStart && t.timestamp < intervalEnd
+              )
+            : undefined
+
+          const hasFileActivity = clickedObjInterval ? clickedObjInterval.count > 0 : false
+          const clickedCountLogged = clickedObjInterval
+            ? scale === "log"
+              ? Math.log10(clickedObjInterval.count + 1)
+              : clickedObjInterval.count
+            : 0
+          const clickedBarHeight = height - yScale(clickedCountLogged)
+          const clickedBarY = yScale(clickedCountLogged)
+          const toTime =
+            unit !== "day"
+              ? ` - ${dateFormatShort(intervalEnd * 1000 - 1000, { weekday: "short" })}`
+              : // ? ` - ${dateFormatShort(d.timestamp * 1000 + TimeUnitDurationsMs[unit], { weekday: "short" })}`
+                ""
+          const title = `${dateFormatShort(intervalStart * 1000, { weekday: "short" })}${toTime}\n${d.count.toLocaleString()} commit${d.count !== 1 ? "s" : ""}
+                  ${
+                    clickedObjInterval
+                      ? `\n${clickedObjInterval.count.toLocaleString()} commit${clickedObjInterval.count !== 1 ? "s" : ""} on ${clickedObject.name}`
+                      : ""
+                  }`
 
           return (
-            <g key={`${d.date}-${i}`}>
+            <g key={i}>
               <rect
                 x={barX}
                 y={barY}
@@ -75,20 +99,31 @@ const BarChart = () => {
                 rx={treemapBlobBorderRadius}
                 ry={treemapBlobBorderRadius}
                 className={cn(
-                  "transition-[height,y] duration-300 ease-out",
-                  hasSelectedFile
-                    ? hasFileActivity
-                      ? isInRange
-                        ? "fill-amber-400"
-                        : "fill-amber-400/40"
-                      : isInRange
-                        ? "fill-blue-primary/30"
-                        : "fill-blue-primary/15"
-                    : isInRange
-                      ? "fill-blue-primary"
-                      : "fill-blue-primary/40"
+                  "ease-outfill-gray-500/30 opacity-100 transition-[height,width,x,y,fill,opacity] duration-300",
+                  {
+                    "opacity-0": barX === 0,
+                    "opacity-50": !isInRange
+                  }
                 )}
               />
+              {hasFileActivity ? (
+                <rect
+                  x={barX}
+                  y={clickedBarY}
+                  width={barWidth}
+                  height={clickedBarHeight}
+                  rx={treemapBlobBorderRadius}
+                  ry={treemapBlobBorderRadius}
+                  className={cn(
+                    "opacity-100 transition-[height,width,x,y,fill,opacity] duration-300 ease-out",
+                    isInRange ? "fill-blue-primary" : "fill-blue-primary/50",
+                    {
+                      "opacity-0": barX === 0
+                    }
+                  )}
+                />
+              ) : null}
+              {/* Outline */}
               <rect
                 x={barX}
                 y={0}
@@ -96,13 +131,28 @@ const BarChart = () => {
                 height={height}
                 rx={treemapBlobBorderRadius}
                 ry={treemapBlobBorderRadius}
-                className="hover:stroke-blue-secondary stroke-transparent stroke-1 hover:fill-transparent"
+                className="hover:stroke-blue-primary stroke-transparent stroke-1 hover:fill-transparent"
                 onClick={() => {
                   updateTimeseries([intervalStart, intervalEnd])
                 }}
-              >
-                <title>{`${d.date}: ${d.count.toLocaleString()} commit${d.count !== 1 ? "s" : ""}`}</title>
-              </rect>
+              />
+              <path
+                d={`M${barX + barWidth / 2},${height + 1} L${barX + barWidth / 2},${height + tickHeight - 2}`}
+                className={isInRange ? "stroke-blue-secondary" : "stroke-gray-500/30"}
+                strokeWidth={1}
+              />
+              {shouldDrawLabel ? (
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  x={barX + barWidth / 2}
+                  y={height + tickHeight + textHeight / 2}
+                  className="fill-tertiary-text dark:fill-tertiary-text-dark text-xs transition-[x]"
+                >
+                  {d.date}
+                </text>
+              ) : null}
+              <title>{title}</title>
             </g>
           )
         })}

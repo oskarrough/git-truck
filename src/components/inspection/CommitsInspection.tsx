@@ -6,6 +6,7 @@ import { useClickedObject } from "~/state/stores/clicked-object"
 import { COMMIT_STEP, CommitHistory, CommitHistoryLabel } from "~/components/inspection/CommitHistory"
 import { useCallback, useEffect } from "react"
 import { CollapsibleHeader } from "~/components/CollapsibleHeader"
+import { $inspect } from "~/shared/util"
 
 export function CommitsInspection() {
   const clickedObject = useClickedObject()
@@ -13,20 +14,25 @@ export function CommitsInspection() {
   const [branch] = useQueryState("branch")
   const [path] = useQueryState("path")
   const commitShowCount = data?.currentCommitCount ?? COMMIT_STEP
-  const objectPath = data?.objectPath ?? ""
+  const objectHash = data?.objectHash ?? ""
+
+  $inspect({
+    "clickedObject.hash": clickedObject.hash,
+    objectHash: objectHash
+  })
 
   const loadCommits = useCallback(
-    (objectPath: string, count: number) =>
-      load(href("/api/commits") + viewSerializer({ objectPath, path, branch }) + `&count=${count}`),
+    ({ objectHash, count }: { objectHash: string; count: number }) =>
+      load(href("/api/commits") + viewSerializer({ objectHash, path, branch }) + `&count=${count}`),
     [branch, load, path]
   )
 
   useEffect(() => {
-    if (objectPath && objectPath !== clickedObject?.path) {
+    if (objectHash && objectHash !== clickedObject?.hash) {
       reset()
-      loadCommits(clickedObject.path, commitShowCount)
+      loadCommits({ objectHash: clickedObject.hash, count: commitShowCount })
     }
-  }, [clickedObject.path, commitShowCount, loadCommits, objectPath, reset])
+  }, [clickedObject.hash, clickedObject.path, commitShowCount, loadCommits, objectHash, reset])
 
   return (
     <CollapsibleHeader
@@ -37,7 +43,7 @@ export function CommitsInspection() {
       onToggle={(open) => {
         if (open) {
           if (!data && state === "idle") {
-            loadCommits(clickedObject.path, commitShowCount)
+            loadCommits({ objectHash: clickedObject.hash, count: commitShowCount })
           }
         } else {
           reset()
@@ -59,7 +65,7 @@ export function CommitsInspection() {
               isLoading={state !== "idle"}
               onShowMoreCommits={() => {
                 if (!clickedObject) return
-                loadCommits(clickedObject.path, commitShowCount + COMMIT_STEP)
+                loadCommits({ objectHash: clickedObject.hash, count: commitShowCount + COMMIT_STEP })
               }}
             />
           )}
