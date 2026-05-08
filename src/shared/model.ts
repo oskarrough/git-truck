@@ -142,7 +142,7 @@ export interface RenameInterval {
 }
 
 export type Hash = string
-export type Path = string
+type Path = string
 
 export interface FileModification {
   path: string
@@ -208,7 +208,7 @@ export interface DatabaseInfo {
 
 export type HexColor = `#${string}`
 
-export const TimeUnitDurationsMs = {
+const TimeUnitDurationsMs = {
   day: 23 * 60 * 60 * 1000,
   week: 6 * 24 * 60 * 60 * 1000,
   month: 30 * 24 * 60 * 60 * 1000,

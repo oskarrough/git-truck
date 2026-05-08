@@ -12,10 +12,10 @@ export function TimelineHeader({ children }: { children?: React.ReactNode }) {
     data.databaseInfo.selectedRange[0] === data.databaseInfo.timerange[0] &&
     data.databaseInfo.selectedRange[1] === data.databaseInfo.timerange[1]
 
-    const color = useClickedObjectColor()
-    const props = color ? {color} : { className: "bg-blue-primary"}
+  const color = useClickedObjectColor()
+  const props = color ? { color } : { className: "bg-blue-primary" }
 
-    const zoomPathName = data.databaseInfo.zoomPathName
+  const zoomPathName = data.databaseInfo.zoomPathName
 
   return (
     <div className="card__title grid grid-cols-[1fr_max-content_1fr] items-center justify-between gap-2">

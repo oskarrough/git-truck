@@ -308,7 +308,12 @@ async function analyze({
   log.time("fileTree")
   const filetree =
     prevRes && !shouldUpdate(reason, "fileTree")
-      ? { rootTree: prevRes.fileTree, objectHashMap: prevRes.objectHashMap, objectPathMap: prevRes.objectPathMap, fileCount: prevRes.fileCount }
+      ? {
+          rootTree: prevRes.fileTree,
+          objectHashMap: prevRes.objectHashMap,
+          objectPathMap: prevRes.objectPathMap,
+          fileCount: prevRes.fileCount
+        }
       : await instance.analyzeTree({ hiddenFiles: prevRes?.hiddenFiles ?? [] })
   log.timeEnd("fileTree")
 
