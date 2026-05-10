@@ -83,7 +83,7 @@ console.log()
 
 // Helper function to calculate statistics
 function calculateStats(times: number[]): Omit<BenchmarkResult, "method" | "iterations"> {
-  const sorted = [...times].sort((a, b) => a - b)
+  const sorted = times.toSorted((a, b) => a - b)
   const total = times.reduce((a, b) => a + b, 0)
   const avg = total / times.length
   const min = sorted[0]

@@ -1,7 +1,7 @@
 import type { HierarchyCircularNode, HierarchyNode, HierarchyRectangularNode } from "d3-hierarchy"
 import { hierarchy, pack, partition, treemap, treemapResquarify } from "d3-hierarchy"
-import { useDeferredValue, useEffect, useMemo, startTransition, useRef } from "react"
-import { type JSX, type DOMAttributes, useId } from "react"
+import { useDeferredValue, useEffect, useMemo, startTransition, useRef, memo } from "react"
+import { type JSX, useId } from "react"
 import type { GitBlobObject, GitObject, GitTreeObject, DatabaseInfo } from "~/shared/model"
 import { useComponentSize, useKey } from "~/hooks"
 import {
@@ -124,58 +124,36 @@ export function Chart() {
 
   const scrollDeltaRef = useRef(0)
   const clickTimer = useRef<number | null>(null)
-  const DOUBLE_CLICK_DELAY = 300
+  const DOUBLE_CLICK_DELAY = 180
 
-  // TODO: This is very inefficient, as it forces all nodes to rerender each time. Instead, Nodes should manage their own handlers or, use delegate events on svg root
-  const createGroupHandlers: (d: CircleOrRectHiearchyNode | null) => DOMAttributes<SVGRectElement> = (d) => {
-    const onClick = (_evt: React.MouseEvent<SVGGElement, MouseEvent>) => {
-      // If clicking the same object, deselect
+  const nodeByPath = useMemo(() => {
+    const m = new Map<string, CircleOrRectHiearchyNode>()
+    for (const n of nodes) m.set(n.data.path, n)
+    return m
+  }, [nodes])
 
-      if (clickedObject && d && clickedObject.path === d.data.path) {
-        setClickedObject(null)
-        return
-      }
+  const findNodeFromEvent = (evt: React.MouseEvent<SVGElement>): CircleOrRectHiearchyNode | null => {
+    const el = (evt.target as Element).closest("[data-path]") as Element | null
+    if (!el) return null
+    const path = el.getAttribute("data-path")
+    if (!path) return null
+    return nodeByPath.get(path) ?? null
+  }
 
-      // Else, navigate to object details
-      setClickedObject(d ? d.data : null)
+  const handleNodeClick = (d: CircleOrRectHiearchyNode) => {
+    if (clickedObject && clickedObject.path === d.data.path) {
+      setClickedObject(null)
+      return
     }
-    const onDoubleClick = (_evt: React.MouseEvent<SVGGElement, MouseEvent>) => {
-      if (zoomPath && zoomPath === d?.data.path) {
-        setZoomPath("")
-        return
-      }
-      setZoomPath(d?.data.path ?? null)
+    setClickedObject(d.data)
+  }
+
+  const handleNodeDoubleClick = (d: CircleOrRectHiearchyNode) => {
+    if (zoomPath && zoomPath === d.data.path) {
+      setZoomPath("")
+      return
     }
-    return {
-      onClick: (evt) => {
-        evt.stopPropagation()
-
-        if (clickTimer.current) {
-          return
-        }
-        clickTimer.current = window.setTimeout(() => {
-          clickTimer.current = null
-
-          onClick(evt)
-        }, DOUBLE_CLICK_DELAY)
-      },
-      onDoubleClick(evt) {
-        evt.stopPropagation()
-
-        if (clickTimer.current) {
-          window.clearTimeout(clickTimer.current)
-          clickTimer.current = null
-          onDoubleClick(evt)
-        }
-      },
-      onMouseOver: (evt) => {
-        evt.stopPropagation()
-        if (d) setHoveredObject(d.data)
-      },
-      onMouseOut: () => {
-        return setHoveredObject(null)
-      }
-    }
+    setZoomPath(d.data.path)
   }
 
   return (
@@ -186,9 +164,42 @@ export function Chart() {
         )}
         xmlns="http://www.w3.org/2000/svg"
         viewBox={`0 0 ${size.width} ${size.height}`}
-        onClick={() => (clickedObject ? setClickedObject(null) : null)}
-        onDoubleClick={() => {
-          setZoomPath(null)
+        onClick={(evt) => {
+          const d = findNodeFromEvent(evt)
+          if (!d) {
+            if (clickedObject) setClickedObject(null)
+            return
+          }
+          evt.stopPropagation()
+          if (clickTimer.current) return
+          clickTimer.current = window.setTimeout(() => {
+            clickTimer.current = null
+            handleNodeClick(d)
+          }, DOUBLE_CLICK_DELAY)
+        }}
+        onDoubleClick={(evt) => {
+          const d = findNodeFromEvent(evt)
+          if (!d) {
+            setZoomPath(null)
+            return
+          }
+          evt.stopPropagation()
+          if (clickTimer.current) {
+            window.clearTimeout(clickTimer.current)
+            clickTimer.current = null
+          }
+          handleNodeDoubleClick(d)
+        }}
+        onMouseOver={(evt) => {
+          const d = findNodeFromEvent(evt)
+          if (d) setHoveredObject(d.data)
+        }}
+        onMouseOut={(evt) => {
+          // Only clear when leaving the SVG entirely
+          const related = evt.relatedTarget as Node | null
+          if (!related || !evt.currentTarget.contains(related)) {
+            setHoveredObject(null)
+          }
         }}
         onWheel={(evt) => {
           // Accumulate delta
@@ -216,56 +227,49 @@ export function Chart() {
                 return resultPath.startsWith(`${d.data.path}/`)
               })
             : isSearchMatch
-          const eventHandlers = createGroupHandlers(d)
 
-          const getCategoriesFromNode: (go: GitObject) => string[] = (node: GitObject) => {
-            const cats: Array<string> =
-              metricsData
-                .get(metricType)
-                ?.categoriesMap.get(node.path)
-                ?.map((c) => c.category) ?? []
-            return cats
+          const categories =
+            metricsData
+              .get(metricType)
+              ?.categoriesMap.get(d.data.path)
+              ?.map((c) => c.category) ?? []
+
+          let isSelected = true
+          if (selectedCategories.length > 0) {
+            isSelected =
+              categories.some((c) => isCategorySelected(c)) ||
+              (isTree(d.data) &&
+                d.data.children.some((node) => {
+                  const childCats =
+                    metricsData
+                      .get(metricType)
+                      ?.categoriesMap.get(node.path)
+                      ?.map((c) => c.category) ?? []
+                  return childCats.some((c) => isCategorySelected(c))
+                }))
           }
 
-          const categories = getCategoriesFromNode(d.data)
-          const isSelected =
-            selectedCategories.length > 0
-              ? // do we have contain a selected category?
-                categories.some((c) => isCategorySelected(c)) ||
-                // or we have a child that has a selected category selected
-                (isTree(d.data) &&
-                  d.data.children.some((node) => getCategoriesFromNode(node).some((c) => isCategorySelected(c))))
-              : // or by default, if no categories are selected, everything should be considered selected
-                true
-
           const shouldColor = clickedObject
-            ? // we are the clicked object, so should be highlighted
-              d.data.path === clickedObject.path ||
-              (isTree(clickedObject) && d.data.path.startsWith(clickedObject.path + "/") && isSelected) // or we are a child of a clicked tree object
+            ? d.data.path === clickedObject.path ||
+              (isTree(clickedObject) && d.data.path.startsWith(clickedObject.path + "/") && isSelected)
             : isSelected
 
           const shouldNotColor = (hasSearchResults && !(isSearchMatch || hasSearchMatches)) || !shouldColor
+          const hasClicked = clickedObject !== null
+          const isBlobNode = isBlob(d.data)
+          const isTreeNode = isTree(d.data)
 
           return (
-            <g
+            <ChartNode
               key={d.data.path}
-              className={cn("cursor-pointer duration-400", {
-                "hover:opacity-80": isBlob(d.data) && !clickedObject,
-                "hover:stroke-border-highlight dark:hover:stroke-border-highlight-dark":
-                  isTree(d.data) && !clickedObject,
-                "opacity-10 grayscale hover:opacity-100 hover:grayscale-0": shouldNotColor
-              })}
-              {...eventHandlers}
-            >
-              <Node d={d} />
-              {labelsVisible ? (
-                <NodeText isSearchMatch={isSearchMatch} d={d}>
-                  {d.data.name}
-                  {/* TODO: After adding absolutePaths to objects, display the absolute path on the root tree */}
-                  {/* {i === 0 ? d.data.absolutePath : d.data.name} */}
-                </NodeText>
-              ) : null}
-            </g>
+              d={d}
+              isSearchMatch={isSearchMatch}
+              shouldNotColor={shouldNotColor}
+              hasClicked={hasClicked}
+              isBlobNode={isBlobNode}
+              isTreeNode={isTreeNode}
+              labelsVisible={labelsVisible}
+            />
           )
         })}
       </svg>
@@ -288,7 +292,45 @@ export function Chart() {
   )
 }
 
-function Node({ d }: { d: CircleOrRectHiearchyNode }) {
+type ChartNodeProps = {
+  d: CircleOrRectHiearchyNode
+  isSearchMatch: boolean
+  shouldNotColor: boolean
+  hasClicked: boolean
+  isBlobNode: boolean
+  isTreeNode: boolean
+  labelsVisible: boolean
+}
+
+const ChartNode = memo(function ChartNode({
+  d,
+  isSearchMatch,
+  shouldNotColor,
+  hasClicked,
+  isBlobNode,
+  isTreeNode,
+  labelsVisible
+}: ChartNodeProps) {
+  return (
+    <g
+      data-path={d.data.path}
+      className={cn("cursor-pointer duration-400", {
+        "hover:opacity-80": isBlobNode && !hasClicked,
+        "hover:stroke-border-highlight dark:hover:stroke-border-highlight-dark": isTreeNode && !hasClicked,
+        "opacity-10 grayscale hover:opacity-100 hover:grayscale-0": shouldNotColor
+      })}
+    >
+      <Node d={d} />
+      {labelsVisible ? (
+        <NodeText isSearchMatch={isSearchMatch} d={d}>
+          {d.data.name}
+        </NodeText>
+      ) : null}
+    </g>
+  )
+})
+
+const Node = memo(function Node({ d }: { d: CircleOrRectHiearchyNode }) {
   const gradientId = useId()
   const [metricsData] = useMetrics()
   const { chartType, metricType, transitionsEnabled } = useOptions()
@@ -370,9 +412,9 @@ function Node({ d }: { d: CircleOrRectHiearchyNode }) {
       />
     </>
   )
-}
+})
 
-function NodeText({
+const NodeText = memo(function NodeText({
   d,
   isSearchMatch,
   children = null
@@ -509,7 +551,7 @@ function NodeText({
       </text>
     </g>
   )
-}
+})
 
 function isCircularNode(d: CircleOrRectHiearchyNode): d is HierarchyCircularNode<GitObject> {
   return typeof (d as HierarchyCircularNode<GitObject>).r === "number"

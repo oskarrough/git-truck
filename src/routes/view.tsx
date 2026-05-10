@@ -42,6 +42,7 @@ import { ClickedObjectButton } from "~/components/buttons/ClickedObjectButton"
 import { InspectPanel } from "~/components/inspection/InspectPanel"
 import { Tooltip } from "~/components/Tooltip"
 import { CommitsInspection } from "~/components/inspection/CommitsInspection"
+import { LocOverTimeInspection } from "~/components/inspection/LocOverTimeInspection"
 import { invariant } from "~/shared/util"
 import { browseSerializer } from "~/routes/browse"
 import { useQueryStates } from "nuqs"
@@ -115,8 +116,10 @@ export const action = async ({ request }: Route.ActionArgs) => {
   invariant(repositoryPath, "path is required")
   invariant(branch, "branch is required")
 
-  const instance = await AnalysisManager.getInstance({ repositoryPath, branch })
-  const formData = await request.formData()
+  const [instance, formData] = await Promise.all([
+    AnalysisManager.getInstance({ repositoryPath, branch }),
+    request.formData()
+  ])
   const refresh = formData.get("refresh")
   const groupedContributors = formData.get("groupedContributors")
   const rerollColors = formData.get("rerollColors")
@@ -461,6 +464,7 @@ export default function Repo({ loaderData: { parentDirectoryPath, versionInfo, d
                   </CollapsibleHeader>
                   <InspectPanel />
                   <CommitsInspection />
+                  <LocOverTimeInspection />
                 </aside>
               </Activity>
               <main

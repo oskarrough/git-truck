@@ -99,7 +99,7 @@ function CommitListEntry(props: { value: FullCommitDTO; authorColor: string }) {
                 const coauthorColor = contributorColors.get(coauthor.name) ?? "grey"
                 return (
                   <LegendDot
-                    key={props.value.hash + coauthor.email + coauthorColor}
+                    key={coauthor.email}
                     dotColor={coauthorColor}
                     className="z-0 -ml-2.5"
                   />

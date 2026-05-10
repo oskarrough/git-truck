@@ -988,14 +988,177 @@ export default class DB {
       return { date: x["timestring"] as string, count: Number(x["count"]), timestamp: Number(x["ct"]) }
     })
     const final: { date: string; count: number; timestamp: number }[] = []
+    const mappedByDate = new Map(mapped.map((x) => [x.date, x]))
     const allIntervals = getTimeIntervals(timeUnit, timerange[0], timerange[1])
     for (const [dateString, timestamp] of allIntervals) {
-      const existing = mapped.find((x) => x.date === dateString)
+      const existing = mappedByDate.get(dateString)
       if (existing) final.push(existing)
       else final.push({ date: dateString, count: 0, timestamp })
     }
     const sorted = final.sort((a, b) => a.timestamp - b.timestamp)
     return [sorted, timeUnit]
+  }
+
+  public async getLocOverTimeForPath(
+    objectPath: string,
+    timerange: [number, number]
+  ): Promise<
+    [{ date: string; timestamp: number; insertions: number; deletions: number }[], "day" | "week" | "month" | "year"]
+  > {
+    const [query, timeUnit] = this.getTimeStringFormat(timerange)
+    const objectType = objectPath ? await this.getObjectType(objectPath) : null
+    const isBlob = objectType === "blob"
+
+    let pathPredicate = ""
+    const params: { name: string; value: string }[] = []
+    if (objectPath) {
+      if (isBlob) {
+        pathPredicate = "WHERE filePath = $path"
+        params.push({ name: "path", value: objectPath })
+      } else {
+        pathPredicate = "WHERE filePath = $path OR filePath LIKE $pathPrefix"
+        params.push({ name: "path", value: objectPath })
+        params.push({ name: "pathPrefix", value: `${objectPath}/%` })
+      }
+    }
+
+    const sql = /*sql*/ `
+      SELECT strftime(date, '${query}') AS timestring,
+        SUM(insertions) AS insertions,
+        SUM(deletions) AS deletions,
+        MIN(committerTime) AS ct
+      FROM (
+        SELECT date_trunc('${timeUnit}', to_timestamp(committerTime)) AS date,
+          committerTime,
+          insertions,
+          deletions
+        FROM fileChanges_commits_renamed_cached
+        ${pathPredicate}
+      )
+      GROUP BY date
+      ORDER BY date ASC;
+    `
+
+    const res =
+      params.length > 0
+        ? await this.usingPreparedStatement(
+            sql,
+            async (statement) => {
+              for (let i = 0; i < params.length; i++) {
+                statement.bindVarchar(i + 1, params[i].value)
+              }
+              return (await statement.runAndReadAll()).getRowObjects()
+            },
+            "getLocOverTimeForPath"
+          )
+        : await this.query(sql)
+
+    const mapped = res.map((row) => ({
+      date: row["timestring"] as string,
+      timestamp: Number(row["ct"]),
+      insertions: Number(row["insertions"] ?? 0),
+      deletions: Number(row["deletions"] ?? 0)
+    }))
+    const final: { date: string; timestamp: number; insertions: number; deletions: number }[] = []
+    const mappedByDate = new Map(mapped.map((x) => [x.date, x]))
+    const allIntervals = getTimeIntervals(timeUnit, timerange[0], timerange[1])
+    for (const [dateString, timestamp] of allIntervals) {
+      const existing = mappedByDate.get(dateString)
+      if (existing) final.push(existing)
+      else final.push({ date: dateString, timestamp, insertions: 0, deletions: 0 })
+    }
+    final.sort((a, b) => a.timestamp - b.timestamp)
+    return [final, timeUnit]
+  }
+
+  public async getTopCommitsPerBucketForPath(
+    objectPath: string,
+    timerange: [number, number],
+    perBucket = 5
+  ): Promise<
+    Map<string, { hash: string; author: string; insertions: number; deletions: number; committerTime: number }[]>
+  > {
+    const [query, timeUnit] = this.getTimeStringFormat(timerange)
+    const objectType = objectPath ? await this.getObjectType(objectPath) : null
+    const isBlob = objectType === "blob"
+
+    let pathPredicate = ""
+    const params: string[] = []
+    if (objectPath) {
+      if (isBlob) {
+        pathPredicate = "WHERE filePath = ?"
+        params.push(objectPath)
+      } else {
+        pathPredicate = "WHERE filePath = ? OR filePath LIKE ?"
+        params.push(objectPath, `${objectPath}/%`)
+      }
+    }
+
+    const sql = /*sql*/ `
+      WITH commit_changes AS (
+        SELECT commitHash,
+          MIN(committerTime) AS committerTime,
+          SUM(insertions) AS insertions,
+          SUM(deletions) AS deletions
+        FROM fileChanges_commits_renamed_cached
+        ${pathPredicate}
+        GROUP BY commitHash
+      ),
+      with_bucket AS (
+        SELECT cc.commitHash,
+          cc.committerTime,
+          cc.insertions,
+          cc.deletions,
+          strftime(date_trunc('${timeUnit}', to_timestamp(cc.committerTime)), '${query}') AS bucket,
+          c.author AS author
+        FROM commit_changes cc
+        JOIN commits_unioned c ON c.hash = cc.commitHash
+      ),
+      ranked AS (
+        SELECT *,
+          ROW_NUMBER() OVER (
+            PARTITION BY bucket
+            ORDER BY (insertions + deletions) DESC, commitHash
+          ) AS rn
+        FROM with_bucket
+      )
+      SELECT bucket, commitHash, author, committerTime, insertions, deletions
+      FROM ranked
+      WHERE rn <= ${perBucket}
+      ORDER BY bucket, rn;
+    `
+
+    const res =
+      params.length > 0
+        ? await this.usingPreparedStatement(
+            sql,
+            async (statement) => {
+              for (let i = 0; i < params.length; i++) {
+                statement.bindVarchar(i + 1, params[i])
+              }
+              return (await statement.runAndReadAll()).getRowObjects()
+            },
+            "getTopCommitsPerBucketForPath"
+          )
+        : await this.query(sql)
+
+    const map = new Map<
+      string,
+      { hash: string; author: string; insertions: number; deletions: number; committerTime: number }[]
+    >()
+    for (const row of res) {
+      const bucket = row["bucket"] as string
+      const list = map.get(bucket) ?? []
+      list.push({
+        hash: row["commitHash"] as string,
+        author: String(row["author"] ?? ""),
+        insertions: Number(row["insertions"] ?? 0),
+        deletions: Number(row["deletions"] ?? 0),
+        committerTime: Number(row["committerTime"] ?? 0)
+      })
+      map.set(bucket, list)
+    }
+    return map
   }
 
   public async updateColorSeed(seed: string) {

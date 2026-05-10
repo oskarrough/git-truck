@@ -132,7 +132,7 @@ function ContributorDistFragment(props: { items: { contributor: string; contribs
         const hasNoSelectedCategories = selectedCategories.length === 0
         const labelIsSelected = isSelected(contributor)
         return (
-          <Fragment key={contributor + contrib}>
+          <Fragment key={contributor}>
             <div
               className={cn(
                 "text-tertiary-text dark:text-tertiary-text-dark contents *:transition-opacity *:duration-200",

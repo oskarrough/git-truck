@@ -22,9 +22,11 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     commitsPromise: (async () => {
       const commitHashes = await instance.db.getCommitHashes(objectPath, count)
       if (commitHashes.length < 1) return []
-      const gitLogResult = await instance.gitService.gitLogSpecificCommits(commitHashes)
+      const [gitLogResult, unions] = await Promise.all([
+        instance.gitService.gitLogSpecificCommits(commitHashes),
+        instance.db.getRawUnions()
+      ])
       const fullCommits = await instance.getFullCommits(gitLogResult)
-      const unions = await instance.db.getRawUnions()
 
       const aliasByIdentity = new Map<string, { displayName: string; email: string }>()
       unions.forEach((union) => {

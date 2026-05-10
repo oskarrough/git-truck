@@ -1,6 +1,6 @@
 import { mdiChevronRight, mdiCircleSmall, mdiPlusMinusVariant, mdiPulse, mdiSourceCommit } from "@mdi/js"
 import { Icon } from "~/components/Icon"
-import { Fragment, useMemo, useRef } from "react"
+import { Fragment, useRef } from "react"
 import type { GitBlobObject, DatabaseInfo } from "~/shared/model"
 import { useData } from "~/contexts/DataContext"
 import { useMetrics } from "~/contexts/MetricContext"
@@ -27,10 +27,10 @@ export function Tooltip({ className = "" }: { className?: string }) {
     : [missingInMapColor]
   const color = Array.isArray(colors) && colors.length === 1 ? colors[0] : missingInMapColor
 
-  const right = useMemo(() => x < window.innerWidth / 2, [x])
-  const top = useMemo(() => y < window.innerHeight / 2, [y])
-  const xTransform = useMemo(() => (right ? `calc(1rem + ${x}px)` : `calc(-0.5rem + ${x}px - 100%)`), [right, x])
-  const yTransform = useMemo(() => (top ? `calc(1rem + ${y}px)` : `calc(-0.5rem + ${y}px - 100%)`), [top, y])
+  const right = x < window.innerWidth / 2
+  const top = y < window.innerHeight / 2
+  const xTransform = right ? `calc(1rem + ${x}px)` : `calc(-0.5rem + ${x}px - 100%)`
+  const yTransform = top ? `calc(1rem + ${y}px)` : `calc(-0.5rem + ${y}px - 100%)`
   const visible = hoveredObject !== null
 
   return (
